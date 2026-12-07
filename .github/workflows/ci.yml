@@ -74,6 +74,19 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
+          $vsWhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue) -and (Test-Path $vsWhere)) {
+            $vsPath = & $vsWhere -latest -products * -property installationPath
+            if ($vsPath) {
+              $vsNinja = Join-Path $vsPath "Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja"
+              if (Test-Path (Join-Path $vsNinja "ninja.exe")) {
+                $env:Path = "$vsNinja;$env:Path"
+              }
+            }
+          }
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+            choco install ninja -y
+          }
           $vcpkg = if ($env:VCPKG_INSTALLATION_ROOT) { $env:VCPKG_INSTALLATION_ROOT } else { $env:VCPKG_ROOT }
           .\scripts\build_engine.ps1 -BuildDir build_win -BuildType RelWithDebInfo -VcpkgRoot "$vcpkg"
 

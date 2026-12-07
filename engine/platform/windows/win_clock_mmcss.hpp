@@ -45,6 +45,7 @@ public:
     ScopedMmcssThread& operator=(ScopedMmcssThread&&) = delete;
 
     [[nodiscard]] bool IsActive() const noexcept { return handle_ != nullptr; }
+    [[nodiscard]] unsigned long TaskIndex() const noexcept { return task_index_; }
 
 private:
     void* handle_ = nullptr;

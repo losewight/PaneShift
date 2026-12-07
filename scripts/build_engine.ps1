@@ -12,6 +12,18 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 Push-Location $RepoRoot
 
+function Get-VisualStudio2022Path {
+    $VsWhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+    if (-not (Test-Path $VsWhere)) {
+        return $null
+    }
+    $VsPath = & $VsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    if ([string]::IsNullOrWhiteSpace($VsPath)) {
+        return $null
+    }
+    return $VsPath.Trim()
+}
+
 try {
     Write-Host "==> Checking Tenet T4 (zero Win32/Winsock headers in engine/core)..."
     $CoreFiles = Get-ChildItem -Path (Join-Path $RepoRoot "engine/core") -Recurse -File
@@ -34,14 +46,11 @@ try {
         throw "vcpkg toolchain not found. Set VCPKG_ROOT or pass -VcpkgRoot <path>."
     }
 
+    $VsPath = $null
     if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
-        $VsWhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
-        if (-not (Test-Path $VsWhere)) {
-            throw "cl.exe not in PATH and vswhere.exe not found."
-        }
-        $VsPath = & $VsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+        $VsPath = Get-VisualStudio2022Path
         if (-not $VsPath) {
-            throw "Visual Studio 2022 C++ x64 toolset not found."
+            throw "cl.exe not in PATH and Visual Studio 2022 C++ x64 toolset not found."
         }
         $VsDevCmd = Join-Path $VsPath "Common7\Tools\VsDevCmd.bat"
         Write-Host "==> Importing MSVC x64 environment from $VsDevCmd..."
@@ -49,6 +58,19 @@ try {
         foreach ($Line in $EnvLines) {
             if ($Line -match "^([^=]+)=(.*)$") {
                 [System.Environment]::SetEnvironmentVariable($Matches[1], $Matches[2], "Process")
+            }
+        }
+    }
+
+    if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+        if (-not $VsPath) {
+            $VsPath = Get-VisualStudio2022Path
+        }
+        if ($VsPath) {
+            $VsNinjaDir = Join-Path $VsPath "Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja"
+            if (Test-Path (Join-Path $VsNinjaDir "ninja.exe")) {
+                Write-Host "==> Adding VS bundled Ninja to PATH: $VsNinjaDir"
+                $env:Path = "$VsNinjaDir;$env:Path"
             }
         }
     }
