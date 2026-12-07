@@ -1,0 +1,93 @@
+name: PaneShift CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+env:
+  VCPKG_BINARY_SOURCES: "clear;files,${{ github.workspace }}/vcpkg-cache,readwrite"
+
+jobs:
+  tenets-audit:
+    name: Architecture Tenets Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify zero Win32/Winsock includes in engine/core
+        run: |
+          if grep -RInE 'windows\.h|winsock2\.h|winrt' engine/core/; then
+            echo "ERROR: Tenet T4 violation detected in engine/core/"
+            exit 1
+          fi
+
+      - name: Verify zero dart:ffi references in app/
+        run: |
+          if [ -d app ]; then
+            if grep -RInE 'dart:ffi|NativeCallable' app/lib/ app/pubspec.yaml 2>/dev/null; then
+              echo "ERROR: Tenet T1 violation detected in app/"
+              exit 1
+            fi
+          else
+            echo "app/ not yet created (Phase 0 A1), skipping dart:ffi scan."
+          fi
+
+  engine-build:
+    name: Engine (${{ matrix.os }})
+    needs: tenets-audit
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-2022, ubuntu-latest ]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/vcpkg-cache
+          key: ${{ runner.os }}-vcpkg-${{ hashFiles('vcpkg.json') }}
+          restore-keys: |
+            ${{ runner.os }}-vcpkg-
+
+      - name: Ensure vcpkg cache directory exists
+        shell: bash
+        run: mkdir -p "${{ github.workspace }}/vcpkg-cache"
+
+      - name: Install Linux build tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config curl zip unzip tar
+
+      - name: Setup MSVC x64 environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build and test on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $vcpkg = if ($env:VCPKG_INSTALLATION_ROOT) { $env:VCPKG_INSTALLATION_ROOT } else { $env:VCPKG_ROOT }
+          .\scripts\build_engine.ps1 -BuildDir build_win -BuildType RelWithDebInfo -VcpkgRoot "$vcpkg"
+
+      - name: Configure, build, and test on Ubuntu
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          VCPKG_DIR="${VCPKG_INSTALLATION_ROOT:-${VCPKG_ROOT:-}}"
+          if [ -z "$VCPKG_DIR" ] || [ ! -f "$VCPKG_DIR/scripts/buildsystems/vcpkg.cmake" ]; then
+            echo "ERROR: vcpkg toolchain not found on runner"
+            exit 1
+          fi
+          cmake -B build_linux -S . -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_DIR/scripts/buildsystems/vcpkg.cmake" \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build build_linux
+          ctest --test-dir build_linux --output-on-failure

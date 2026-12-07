@@ -1,0 +1,22 @@
+add_library(paneshift_platform_win STATIC
+    win_clock_mmcss.cpp
+    win_paths.cpp
+)
+add_library(paneshift::platform_win ALIAS paneshift_platform_win)
+
+target_compile_features(paneshift_platform_win PUBLIC cxx_std_20)
+
+target_include_directories(paneshift_platform_win
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
+)
+
+target_link_libraries(paneshift_platform_win
+    PUBLIC
+        paneshift::core
+    PRIVATE
+        avrt
+        ole32
+        shell32
+        winmm
+)

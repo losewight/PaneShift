@@ -1,0 +1,39 @@
+# Build outputs
+build/
+build_*/
+out/
+cmake-build-*/
+
+# vcpkg
+vcpkg_installed/
+vcpkg-cache/
+.vcpkg-root
+
+# Visual Studio / VS Code / JetBrains / OS
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.sln
+*.vcxproj*
+.DS_Store
+Thumbs.db
+
+# Local identity, credentials, logs, scratch
+identity.json
+trusted_peers.json
+*.key
+*.pem
+*.pfx
+.env
+*.local.json
+logs/
+*.log
+
+# Flutter (Phase 0 A2+)
+app/.dart_tool/
+app/build/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/.packages
