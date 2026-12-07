@@ -18,7 +18,7 @@ jobs:
 
       - name: Verify zero Win32/Winsock includes in engine/core
         run: |
-          if grep -RInE 'windows\.h|winsock2\.h|winrt' engine/core/; then
+          if grep -RInEi 'windows\.h|winsock2\.h|winrt' engine/core/; then
             echo "ERROR: Tenet T4 violation detected in engine/core/"
             exit 1
           fi
@@ -55,8 +55,8 @@ jobs:
             ${{ runner.os }}-vcpkg-
 
       - name: Ensure vcpkg cache directory exists
-        shell: bash
-        run: mkdir -p "${{ github.workspace }}/vcpkg-cache"
+        shell: pwsh
+        run: New-Item -ItemType Directory -Force -Path "${{ github.workspace }}/vcpkg-cache" | Out-Null
 
       - name: Install Linux build tools
         if: runner.os == 'Linux'
