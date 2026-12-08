@@ -146,7 +146,15 @@ bool ReadAuthTokenFromStdin(std::string& out_normalized_token, std::string& out_
     ::SetStdHandle(STD_INPUT_HANDLE, nullptr);
     ::CloseHandle(h_stdin);
 
-    std::string trimmed = TrimAsciiWhitespace(raw);
+    std::string_view raw_view(raw);
+    if (raw_view.size() >= 3U &&
+        static_cast<uint8_t>(raw_view[0]) == 0xEFU &&
+        static_cast<uint8_t>(raw_view[1]) == 0xBBU &&
+        static_cast<uint8_t>(raw_view[2]) == 0xBFU) {
+        raw_view.remove_prefix(3U);
+    }
+
+    std::string trimmed = TrimAsciiWhitespace(raw_view);
     WipeString(raw);
 
     if (!core::NormalizeHexToken(trimmed, out_normalized_token)) {
@@ -395,7 +403,8 @@ void WinIpcServer::IoThreadMain() {
         return true;
     };
 
-    auto recv_into_buffer = [](ClientConnection& conn) -> bool {
+    auto recv_into_buffer = [](ClientConnection& conn, bool& out_peer_closed) -> bool {
+        out_peer_closed = false;
         uint8_t temp[8192];
         while (true) {
             const int n = ::recv(ToSocket(conn.sock),
@@ -409,7 +418,8 @@ void WinIpcServer::IoThreadMain() {
                 }
                 conn.rx_buffer.insert(conn.rx_buffer.end(), temp, temp + n);
             } else if (n == 0) {
-                return false;
+                out_peer_closed = true;
+                return true;
             } else {
                 const int wsa_err = ::WSAGetLastError();
                 if (wsa_err == WSAEWOULDBLOCK) {
@@ -527,9 +537,11 @@ void WinIpcServer::IoThreadMain() {
         // 2. Active authenticated client I/O
         if (active_poll_idx != SIZE_MAX) {
             const SHORT rev = poll_fds[active_poll_idx].revents;
-            bool drop = ((rev & (POLLERR | POLLHUP | POLLNVAL)) != 0);
-            if (!drop && (rev & POLLRDNORM) != 0) {
-                if (!recv_into_buffer(active_client) || !process_authenticated_frames()) {
+            bool drop = false;
+            bool peer_closed = false;
+            if ((rev & POLLRDNORM) != 0) {
+                if (!recv_into_buffer(active_client, peer_closed) ||
+                    !process_authenticated_frames()) {
                     drop = true;
                 } else {
                     drain_outbound_events();
@@ -537,6 +549,10 @@ void WinIpcServer::IoThreadMain() {
             }
             if (!drop && (rev & POLLWRNORM) != 0) {
                 FlushClientSend(active_client);
+            }
+            if (!drop && (peer_closed || (rev & (POLLERR | POLLHUP | POLLNVAL)) != 0)) {
+                FlushClientSend(active_client);
+                drop = true;
             }
             if (drop) {
                 drop_active_client();
@@ -567,13 +583,11 @@ void WinIpcServer::IoThreadMain() {
             if (rev == 0) {
                 continue;
             }
-            if ((rev & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
-                erase_indices.push_back(i);
-                continue;
-            }
+            bool peer_closed = false;
+            bool promoted = false;
             if ((rev & POLLRDNORM) != 0) {
                 auto& pc = pending_clients[i];
-                if (!recv_into_buffer(pc)) {
+                if (!recv_into_buffer(pc, peer_closed)) {
                     erase_indices.push_back(i);
                     continue;
                 }
@@ -581,6 +595,9 @@ void WinIpcServer::IoThreadMain() {
                 std::string json_text;
                 const auto ext = core::TryExtractIpcFrame(pc.rx_buffer, json_text);
                 if (ext == core::IpcFrameExtractStatus::NeedMoreData) {
+                    if (peer_closed || (rev & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+                        erase_indices.push_back(i);
+                    }
                     continue;
                 }
                 if (ext == core::IpcFrameExtractStatus::InvalidFrame) {
@@ -607,6 +624,7 @@ void WinIpcServer::IoThreadMain() {
                              core::SerializeAuthResponseJson(true, req.request_id, "authenticated"));
                 active_client = std::move(pc);
                 erase_indices.push_back(i);
+                promoted = true;
 
                 {
                     std::lock_guard<std::mutex> lock(event_mutex_);
@@ -617,8 +635,15 @@ void WinIpcServer::IoThreadMain() {
                 if (!process_authenticated_frames()) {
                     drop_active_client();
                 } else {
+                    drain_outbound_events();
                     FlushClientSend(active_client);
+                    if (peer_closed || (rev & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+                        drop_active_client();
+                    }
                 }
+            }
+            if (!promoted && (rev & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+                erase_indices.push_back(i);
             }
         }
 

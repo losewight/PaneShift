@@ -191,6 +191,46 @@ TEST(WinIpcServerTests, RejectsForgedTokenAndServesAuthenticatedClient) {
     server.Stop();
 }
 
+TEST(WinIpcServerTests, ShutdownFollowedByImmediateCloseStillDrainsFrame) {
+    const std::string token =
+        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    auto clock = std::make_shared<WinClock>();
+    core::EngineController controller(clock);
+    std::atomic<bool> shutdown_cb_fired{false};
+
+    WinIpcServer server(
+        controller,
+        clock,
+        token,
+        {},
+        [&]() { shutdown_cb_fired.store(true, std::memory_order_release); },
+        false);
+
+    ASSERT_TRUE(server.Start());
+    const uint16_t port = server.BoundPort();
+    ASSERT_GT(port, 0U);
+
+    SOCKET sock = ConnectLoopback(port);
+    ASSERT_NE(sock, INVALID_SOCKET);
+    std::vector<uint8_t> rx;
+    nlohmann::json msg;
+
+    ASSERT_TRUE(SendJsonFrame(sock, {{"op", "auth"}, {"request_id", 1}, {"token", token}}));
+    ASSERT_TRUE(RecvJsonFrame(sock, rx, msg));
+    ASSERT_TRUE(msg["ok"].get<bool>());
+
+    // Send shutdown and immediately close socket without waiting for response.
+    ASSERT_TRUE(SendJsonFrame(sock, {{"op", "shutdown"}, {"request_id", 2}}));
+    ::closesocket(sock);
+
+    for (int i = 0; i < 60 && !shutdown_cb_fired.load(std::memory_order_acquire); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    EXPECT_TRUE(shutdown_cb_fired.load(std::memory_order_acquire));
+
+    server.Stop();
+}
+
 TEST(WinPresenterTests, FramelessWindowCreateAndTeardownSmoke) {
     WinPresenter presenter;
     core::WindowNode node;
