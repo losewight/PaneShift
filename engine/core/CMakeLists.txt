@@ -2,6 +2,7 @@
 # Tenet T4: MUST NEVER include OS platform/network SDK headers, nor link OS UI/network libs.
 add_library(paneshift_core STATIC
     src/engine_controller.cpp
+    src/ipc_protocol.cpp
     src/media_header.cpp
 )
 add_library(paneshift::core ALIAS paneshift_core)

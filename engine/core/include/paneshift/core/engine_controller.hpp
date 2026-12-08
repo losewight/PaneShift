@@ -28,7 +28,8 @@ public:
 class EngineController final : public IEngineController {
 public:
     explicit EngineController(std::shared_ptr<IClock> clock = nullptr,
-                              std::shared_ptr<IPlatformPaths> paths = nullptr);
+                              std::shared_ptr<IPlatformPaths> paths = nullptr,
+                              std::shared_ptr<IWindowPresenter> presenter = nullptr);
 
     void SetEventCallback(EventCallback cb) override;
     CommandResult HandleCommand(const EngineCommand& cmd) override;
@@ -37,6 +38,10 @@ public:
 
     /// Called by platform presenter when user closes a local proxy window directly.
     void NotifyWindowClosedByUser(uint32_t window_id);
+
+    /// Builds a thread-safe TelemetryTick event combining controller status and window stats.
+    [[nodiscard]] EngineEvent BuildTelemetryEvent(
+        std::vector<WindowTelemetryStats> window_stats = {}) const;
 
     [[nodiscard]] EngineState CurrentState() const;
 
@@ -51,16 +56,20 @@ private:
 
     CommandResult HandleGetStatus();
     CommandResult HandleOpenTestWindow(const EngineCommand& cmd,
+                                       std::unique_lock<std::mutex>& lock,
                                        std::vector<EngineEvent>& pending_events);
     CommandResult HandleCloseTestWindow(const EngineCommand& cmd,
+                                        std::unique_lock<std::mutex>& lock,
                                         std::vector<EngineEvent>& pending_events);
-    CommandResult HandleShutdown(std::vector<EngineEvent>& pending_events);
+    CommandResult HandleShutdown(std::unique_lock<std::mutex>& lock,
+                                 std::vector<EngineEvent>& pending_events);
 
     EngineStatusSnapshot BuildSnapshotLocked() const;
     void EmitEvents(const std::vector<EngineEvent>& events);
 
     std::shared_ptr<IClock> clock_;
     std::shared_ptr<IPlatformPaths> paths_;
+    std::shared_ptr<IWindowPresenter> presenter_;
     uint64_t start_us_ = 0;
 
     mutable std::mutex mutex_;

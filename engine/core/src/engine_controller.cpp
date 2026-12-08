@@ -5,9 +5,11 @@
 namespace paneshift::core {
 
 EngineController::EngineController(std::shared_ptr<IClock> clock,
-                                   std::shared_ptr<IPlatformPaths> paths)
+                                   std::shared_ptr<IPlatformPaths> paths,
+                                   std::shared_ptr<IWindowPresenter> presenter)
     : clock_(clock ? std::move(clock) : std::make_shared<SteadyClock>()),
       paths_(std::move(paths)),
+      presenter_(std::move(presenter)),
       start_us_(clock_->NowUs()) {}
 
 void EngineController::SetEventCallback(EventCallback cb) {
@@ -20,19 +22,19 @@ CommandResult EngineController::HandleCommand(const EngineCommand& cmd) {
     std::vector<EngineEvent> pending_events;
 
     {
-        std::lock_guard<std::mutex> lock(mutex_);
+        std::unique_lock<std::mutex> lock(mutex_);
         switch (cmd.op) {
         case CommandOp::GetStatus:
             result = HandleGetStatus();
             break;
         case CommandOp::OpenTestWindow:
-            result = HandleOpenTestWindow(cmd, pending_events);
+            result = HandleOpenTestWindow(cmd, lock, pending_events);
             break;
         case CommandOp::CloseTestWindow:
-            result = HandleCloseTestWindow(cmd, pending_events);
+            result = HandleCloseTestWindow(cmd, lock, pending_events);
             break;
         case CommandOp::Shutdown:
-            result = HandleShutdown(pending_events);
+            result = HandleShutdown(lock, pending_events);
             break;
         default:
             result.ok = false;
@@ -98,6 +100,21 @@ void EngineController::NotifyWindowClosedByUser(uint32_t window_id) {
     EmitEvents(pending_events);
 }
 
+EngineEvent EngineController::BuildTelemetryEvent(
+    std::vector<WindowTelemetryStats> window_stats) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    EngineEvent ev;
+    ev.type = EngineEventType::TelemetryTick;
+    ev.state = state_;
+    ev.window_id = 0;
+    ev.timestamp_us = clock_->NowUs();
+    ev.error = ErrorCode::Ok;
+    ev.detail = "telemetry";
+    ev.status = BuildSnapshotLocked();
+    ev.window_telemetry = std::move(window_stats);
+    return ev;
+}
+
 EngineState EngineController::CurrentState() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return state_;
@@ -114,6 +131,7 @@ CommandResult EngineController::HandleGetStatus() {
 
 CommandResult EngineController::HandleOpenTestWindow(
     const EngineCommand& cmd,
+    std::unique_lock<std::mutex>& lock,
     std::vector<EngineEvent>& pending_events) {
     CommandResult res;
     if (state_ == EngineState::ShuttingDown) {
@@ -154,7 +172,53 @@ CommandResult EngineController::HandleOpenTestWindow(
         surf_it != attached_surfaces_.end()) {
         record.native_surface = surf_it->second;
     }
+
+    WindowNode node;
+    node.window_id = assigned_id;
+    node.parent_window_id = 0;
+    node.app_id = "paneshift.test";
+    node.kind = WindowKind::Main;
+    node.encoding_kind = EncodingKind::VideoH264;
+    node.focusable = true;
+    node.has_alpha = false;
+    node.logical_w = static_cast<float>(cmd.width);
+    node.logical_h = static_cast<float>(cmd.height);
+    node.title = record.title;
+
     test_windows_.emplace(assigned_id, std::move(record));
+    const auto presenter = presenter_;
+
+    if (presenter) {
+        PresenterCallbacks callbacks;
+        callbacks.on_window_closed_by_user = [this](uint32_t wid) {
+            NotifyWindowClosedByUser(wid);
+        };
+
+        lock.unlock();
+        const bool created = presenter->CreateOrUpdateWindow(node, std::move(callbacks));
+        lock.lock();
+
+        if (!created) {
+            test_windows_.erase(assigned_id);
+            attached_surfaces_.erase(assigned_id);
+            res.ok = false;
+            res.error = ErrorCode::InternalError;
+            res.message = "Failed to create native test window";
+            res.status = BuildSnapshotLocked();
+            return res;
+        }
+
+        if (state_ == EngineState::ShuttingDown || !test_windows_.contains(assigned_id)) {
+            lock.unlock();
+            presenter->DestroyWindow(assigned_id);
+            lock.lock();
+            res.ok = false;
+            res.error = ErrorCode::InvalidState;
+            res.message = "Test window closed concurrently during creation";
+            res.status = BuildSnapshotLocked();
+            return res;
+        }
+    }
 
     const uint64_t now_us = clock_->NowUs();
     if (state_ == EngineState::Idle) {
@@ -188,6 +252,7 @@ CommandResult EngineController::HandleOpenTestWindow(
 
 CommandResult EngineController::HandleCloseTestWindow(
     const EngineCommand& cmd,
+    std::unique_lock<std::mutex>& lock,
     std::vector<EngineEvent>& pending_events) {
     CommandResult res;
     if (state_ == EngineState::ShuttingDown) {
@@ -216,6 +281,7 @@ CommandResult EngineController::HandleCloseTestWindow(
 
     test_windows_.erase(it);
     attached_surfaces_.erase(cmd.window_id);
+    const auto presenter = presenter_;
 
     const uint64_t now_us = clock_->NowUs();
     pending_events.push_back(EngineEvent{
@@ -244,16 +310,28 @@ CommandResult EngineController::HandleCloseTestWindow(
     res.message = "ok";
     res.window_id = cmd.window_id;
     res.status = BuildSnapshotLocked();
+
+    if (presenter) {
+        lock.unlock();
+        presenter->DestroyWindow(cmd.window_id);
+        lock.lock();
+    }
+
     return res;
 }
 
-CommandResult EngineController::HandleShutdown(std::vector<EngineEvent>& pending_events) {
+CommandResult EngineController::HandleShutdown(std::unique_lock<std::mutex>& lock,
+                                                  std::vector<EngineEvent>& pending_events) {
     CommandResult res;
     const uint64_t now_us = clock_->NowUs();
+    std::vector<uint32_t> ids_to_destroy;
+    const auto presenter = presenter_;
 
     if (state_ != EngineState::ShuttingDown) {
+        ids_to_destroy.reserve(test_windows_.size());
         for (const auto& [id, rec] : test_windows_) {
             (void)rec;
+            ids_to_destroy.push_back(id);
             pending_events.push_back(EngineEvent{
                 .type = EngineEventType::TestWindowClosed,
                 .state = state_,
@@ -281,6 +359,15 @@ CommandResult EngineController::HandleShutdown(std::vector<EngineEvent>& pending
     res.error = ErrorCode::Ok;
     res.message = "shutting_down";
     res.status = BuildSnapshotLocked();
+
+    if (presenter && !ids_to_destroy.empty()) {
+        lock.unlock();
+        for (const uint32_t id : ids_to_destroy) {
+            presenter->DestroyWindow(id);
+        }
+        lock.lock();
+    }
+
     return res;
 }
 

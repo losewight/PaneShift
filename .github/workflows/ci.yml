@@ -104,3 +104,36 @@ jobs:
             -DCMAKE_BUILD_TYPE=RelWithDebInfo
           cmake --build build_linux
           ctest --test-dir build_linux --output-on-failure
+
+  flutter-windows:
+    name: Flutter Windows (Zero FFI)
+    needs: tenets-audit
+    runs-on: windows-2022
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Verify Flutter toolchain
+        run: flutter --version
+
+      - name: Get Flutter dependencies
+        working-directory: app
+        run: flutter pub get
+
+      - name: Analyze Dart code
+        working-directory: app
+        run: flutter analyze
+
+      - name: Run Dart/Flutter tests
+        working-directory: app
+        run: flutter test
+
+      - name: Build Flutter Windows release
+        working-directory: app
+        run: flutter build windows --release

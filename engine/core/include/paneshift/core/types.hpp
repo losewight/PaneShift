@@ -164,6 +164,17 @@ enum class EngineEventType : uint16_t {
     Error = 6,
 };
 
+struct WindowTelemetryStats {
+    uint32_t window_id = 0;
+    double fps = 0.0;
+    double avg_interval_ms = 0.0;
+    double jitter_stddev_ms = 0.0;
+    double max_interval_ms = 0.0;
+    uint64_t frame_count = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
+};
+
 struct EngineEvent {
     EngineEventType type = EngineEventType::StateChanged;
     EngineState state = EngineState::Idle;
@@ -171,6 +182,8 @@ struct EngineEvent {
     uint64_t timestamp_us = 0;
     ErrorCode error = ErrorCode::Ok;
     std::string detail;
+    EngineStatusSnapshot status{};
+    std::vector<WindowTelemetryStats> window_telemetry{};
 };
 
 } // namespace paneshift::core
