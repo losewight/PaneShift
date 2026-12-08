@@ -37,3 +37,7 @@ app/build/
 app/.flutter-plugins
 app/.flutter-plugins-dependencies
 app/.packages
+
+# Local planning and architecture docs
+AGENTS.md
+plans/
