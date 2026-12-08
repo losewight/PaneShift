@@ -1,5 +1,7 @@
 import 'dart:async';
 
+// Compatibility across Flutter 3.47 (local) and 3.50+ (CI deprecates flutter/material.dart in favor of material_ui).
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:paneshift/ipc/engine_launcher.dart';
 import 'package:paneshift/ipc/ipc_client.dart';
