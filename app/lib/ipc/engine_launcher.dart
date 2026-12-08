@@ -66,17 +66,16 @@ class LaunchedEngine {
     required this.executablePath,
     required this.port,
     required this.authTokenHex,
-    required Stream<String> stderrLines,
-  }) : _stderrLines = stderrLines;
+    required this.stderrLines,
+  });
 
   final Process process;
   final String executablePath;
   final int port;
   final String authTokenHex;
-  final Stream<String> _stderrLines;
+  final Stream<String> stderrLines;
 
   int get enginePid => process.pid;
-  Stream<String> get stderrLines => _stderrLines;
   Future<int> get exitCode => process.exitCode;
 
   Future<void> terminateIfAlive() async {

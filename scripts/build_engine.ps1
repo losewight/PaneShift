@@ -33,11 +33,21 @@ try {
         throw "Tenet T4 violation detected in engine/core."
     }
 
+    $VsPath = $null
     if ([string]::IsNullOrWhiteSpace($VcpkgRoot)) {
         if (-not [string]::IsNullOrWhiteSpace($env:VCPKG_INSTALLATION_ROOT)) {
             $VcpkgRoot = $env:VCPKG_INSTALLATION_ROOT
         } elseif (Test-Path "C:\vcpkg\scripts\buildsystems\vcpkg.cmake") {
             $VcpkgRoot = "C:\vcpkg"
+        } else {
+            $VsPath = Get-VisualStudio2022Path
+            if ($VsPath) {
+                $VsBundledVcpkg = Join-Path $VsPath "VC\vcpkg"
+                if (Test-Path (Join-Path $VsBundledVcpkg "scripts\buildsystems\vcpkg.cmake")) {
+                    Write-Host "==> Using Visual Studio bundled vcpkg: $VsBundledVcpkg"
+                    $VcpkgRoot = $VsBundledVcpkg
+                }
+            }
         }
     }
 
@@ -46,9 +56,10 @@ try {
         throw "vcpkg toolchain not found. Set VCPKG_ROOT or pass -VcpkgRoot <path>."
     }
 
-    $VsPath = $null
     if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
-        $VsPath = Get-VisualStudio2022Path
+        if (-not $VsPath) {
+            $VsPath = Get-VisualStudio2022Path
+        }
         if (-not $VsPath) {
             throw "cl.exe not in PATH and Visual Studio 2022 C++ x64 toolset not found."
         }

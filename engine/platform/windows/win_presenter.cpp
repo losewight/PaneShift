@@ -52,14 +52,14 @@ int ScaleDip(int dip, UINT dpi) noexcept {
 }
 
 CloseButtonRect ComputeCloseButtonRect(int client_w, int client_h, UINT dpi) noexcept {
-    const int margin = ScaleDip(kCloseBtnMarginDip, dpi);
-    const int btn_w = ScaleDip(kCloseBtnWidthDip, dpi);
-    const int btn_h = ScaleDip(kCloseBtnHeightDip, dpi);
+    const LONG margin = static_cast<LONG>(ScaleDip(kCloseBtnMarginDip, dpi));
+    const LONG btn_w = static_cast<LONG>(ScaleDip(kCloseBtnWidthDip, dpi));
+    const LONG btn_h = static_cast<LONG>(ScaleDip(kCloseBtnHeightDip, dpi));
     CloseButtonRect r;
-    r.right = std::max(0, client_w - margin);
-    r.left = std::max(0, r.right - btn_w);
-    r.top = std::min(margin, std::max(0, client_h - btn_h));
-    r.bottom = std::min(client_h, r.top + btn_h);
+    r.right = std::max<LONG>(0L, static_cast<LONG>(client_w) - margin);
+    r.left = std::max<LONG>(0L, r.right - btn_w);
+    r.top = std::min<LONG>(margin, std::max<LONG>(0L, static_cast<LONG>(client_h) - btn_h));
+    r.bottom = std::min<LONG>(static_cast<LONG>(client_h), r.top + btn_h);
     return r;
 }
 
